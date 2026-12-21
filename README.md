@@ -35,3 +35,17 @@ sh check/check.sh
 ```
 
 It shows which fixes work. Do not edit the `check` folder.
+
+## Fixes applied
+
+All three fixes are in `sendMoney.js`. `sh check/check.sh` reports `Fixes working: 3/3`.
+
+1. **A new payment doesn't show on the page.**
+   - Cause: the `payments/added` case mutated `state.items` with `unshift` and returned the same state object, so Redux did not see a change.
+   - Fix: return a new state, `{ ...state, items: [action.payment, ...state.items] }`, which puts the new payment at the top.
+2. **The total balance shows $0.00.**
+   - Cause: `forEach(async ...)` does not wait for the promises, so `totalBalance` returned `0` before any balance arrived.
+   - Fix: wait for every balance with `Promise.all(accountIds.map(...))`, then add them up with `reduce`.
+3. **A transfer never gets an answer when the payment service is down.**
+   - Cause: `try/catch` only catches synchronous errors, so a rejected promise from an async handler was lost and `next` was never called.
+   - Fix: wrap the handler call in `Promise.resolve(handler(req, res, next)).catch(next)`. The `try/catch` stays for synchronous errors.
