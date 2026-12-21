@@ -11,8 +11,7 @@ function paymentsReducer(state = initialState, action) {
     case "payments/loaded":
       return { ...state, items: action.payments, status: "ready" };
     case "payments/added":
-      state.items.unshift(action.payment);
-      return state;
+      return { ...state, items: [action.payment, ...state.items] };
     default:
       return state;
   }
@@ -21,11 +20,8 @@ function paymentsReducer(state = initialState, action) {
 // 2. Total balance of all the user's accounts, in cents.
 // fetchBalance(accountId) asks the accounts service and returns a Promise with that account's balance in cents.
 async function totalBalance(accountIds, fetchBalance) {
-  let total = 0;
-  accountIds.forEach(async (id) => {
-    total += await fetchBalance(id);
-  });
-  return total;
+  const balances = await Promise.all(accountIds.map((id) => fetchBalance(id)));
+  return balances.reduce((sum, cents) => sum + cents, 0);
 }
 
 // 3. Wraps an async Express route handler, so any error in it reaches the error-handling middleware (next(err)),
@@ -33,7 +29,7 @@ async function totalBalance(accountIds, fetchBalance) {
 function asyncHandler(handler) {
   return (req, res, next) => {
     try {
-      handler(req, res, next);
+      Promise.resolve(handler(req, res, next)).catch(next);
     } catch (err) {
       next(err);
     }
