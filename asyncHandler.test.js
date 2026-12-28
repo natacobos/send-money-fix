@@ -1,7 +1,7 @@
 // Run from this folder: sh run.sh test
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { asyncHandler } = require("./sendMoney.js");
+const { asyncHandler, withTimeout } = require("./sendMoney.js");
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -69,4 +69,15 @@ test("POST /transfers with the payment service down answers 500 Something went w
     route({}, res, (err) => errorMiddleware(err, {}, res));
   });
   assert.deepEqual(answer, { code: 500, body: { error: "Something went wrong" } });
+});
+
+test("asyncHandler: a service that never answers reaches next when the route uses withTimeout", async () => {
+  const calls = await run(async () => { await withTimeout(new Promise(() => {}), 10, "Payment service"); });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0].message, "Payment service timed out after 10 ms");
+});
+
+test("withTimeout: passes on the result or the error when it arrives in time", async () => {
+  assert.equal(await withTimeout(Promise.resolve("done"), 1000), "done");
+  await assert.rejects(withTimeout(Promise.reject(down), 1000), down);
 });

@@ -42,3 +42,13 @@ test("an unknown action returns the same state reference", () => {
   const before = readyState();
   assert.equal(paymentsReducer(before, { type: "unknown" }), before);
 });
+
+test("payments/added ignores a payment that is already in the list", () => {
+  const before = readyState();
+  assert.equal(paymentsReducer(before, { type: "payments/added", payment: { ...ana } }), before);
+});
+
+test("payments/added keeps payments without an id: they can't be compared", () => {
+  const add = (state) => paymentsReducer(state, { type: "payments/added", payment: { to: "Mia" } });
+  assert.equal(add(add(undefined)).items.length, 2);
+});

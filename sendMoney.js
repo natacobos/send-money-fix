@@ -11,6 +11,8 @@ function paymentsReducer(state = initialState, action) {
     case "payments/loaded":
       return { ...state, items: action.payments, status: "ready" };
     case "payments/added":
+      // The same payment can arrive twice (for example after a retry): show it once.
+      if (action.payment.id !== undefined && state.items.some((p) => p.id === action.payment.id)) return state;
       // Return a new state and a new array: React-Redux only re-renders when the reference changes.
       return { ...state, items: [action.payment, ...state.items] };
     default:
@@ -20,20 +22,24 @@ function paymentsReducer(state = initialState, action) {
 
 // 2. Total balance of all the user's accounts, in cents.
 // fetchBalance(accountId) asks the accounts service and returns a Promise with that account's balance in cents.
-// Waits for every account and logs each result. If any account fails it throws, rather than return a partial total.
-// The logs leave out the balances: they are private financial data.
-// They go to stderr (console.warn / console.error), so they never mix with a program's output on stdout.
-async function totalBalance(accountIds, fetchBalance) {
-  const results = await Promise.allSettled(accountIds.map(async (id) => fetchBalance(id)));
+// Waits for every account and logs each result. If any account fails, takes longer than timeoutMs or sends something
+// that is not a whole number of cents, it throws, rather than return a wrong total.
+// The logs leave out the balances and the full error objects: they can hold private data.
+async function totalBalance(accountIds, fetchBalance, { logger = stderrLogger, timeoutMs = 5000 } = {}) {
+  const results = await Promise.allSettled(accountIds.map(async (id) => {
+    const cents = await withTimeout(fetchBalance(id), timeoutMs, "Balance request");
+    if (!Number.isSafeInteger(cents)) throw new TypeError("Balance is not a whole number of cents");
+    return cents;
+  }));
 
   let total = 0;
   const errors = [];
   results.forEach((result, i) => {
     if (result.status === "fulfilled") {
-      console.warn(`[totalBalance] account ${accountIds[i]}: ok`);
+      logger.info(`[totalBalance] account ${accountIds[i]}: ok`);
       total += result.value;
     } else {
-      console.error(`[totalBalance] account ${accountIds[i]}: failed:`, result.reason);
+      logger.error(`[totalBalance] account ${accountIds[i]}: failed: ${result.reason?.message ?? "unknown error"}`);
       errors.push(result.reason);
     }
   });
@@ -42,6 +48,23 @@ async function totalBalance(accountIds, fetchBalance) {
     throw new AggregateError(errors, `Could not load ${errors.length} of ${accountIds.length} account balances`);
   }
   return total;
+}
+
+// Default logger. Both levels go to stderr, so they never mix with a program's output on stdout.
+const stderrLogger = {
+  info: (message) => console.warn(message),
+  error: (message) => console.error(message),
+};
+
+// Rejects if the promise takes longer than ms. It stops waiting, but does not cancel the work: after a timeout,
+// a transfer may still have gone through, so don't retry it without an idempotency key.
+// In a route: const result = await withTimeout(paymentService(req.body), 5000, "Payment service");
+function withTimeout(promise, ms, label = "Operation") {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 // 3. Wraps an async Express route handler, so any error in it reaches the error-handling middleware (next(err)),
@@ -71,4 +94,4 @@ function formatCents(cents) {
   return "$" + (cents / 100).toFixed(2);
 }
 
-module.exports = { paymentsReducer, totalBalance, asyncHandler, formatCents };
+module.exports = { paymentsReducer, totalBalance, asyncHandler, withTimeout, formatCents };
